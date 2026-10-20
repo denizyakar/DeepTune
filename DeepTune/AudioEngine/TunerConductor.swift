@@ -11,7 +11,23 @@ protocol TunerConductorType: AnyObject {
     func setTrackingTargetFrequency(_ frequency: Float?)
     func recentAudioWindow(duration: TimeInterval) -> AudioSampleWindow?
     func setRecentAudioCaptureEnabled(_ enabled: Bool)
+#if DEBUG
+    func setPitchDetector(_ detector: PitchDetectorKind)
+#endif
 }
+
+#if DEBUG
+/// Which detector the needle follows. Debug builds run both on every buffer
+/// for the blind A/B trial; release builds only ever run ptrack.
+enum PitchDetectorKind: String, Sendable {
+    case ptrack
+    case yin
+}
+
+extension TunerConductorType {
+    func setPitchDetector(_ detector: PitchDetectorKind) {}
+}
+#endif
 
 nonisolated private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DeepTune", category: "audio")
 
@@ -34,9 +50,17 @@ class TunerConductor: TunerConductorType {
     var tappableNodeC: Mixer
     var silencer: Mixer
     
-    var tracker: PitchTap!
+    var tracker: BaseTap!
 
     private var frameFilter = PitchFrameFilter()
+#if DEBUG
+    // Both detectors see every buffer through their own filter, so switching
+    // the A/B trial mid-pluck swaps between two warm readings.
+    private var ptrackAnalyzer: PtrackBlockAnalyzer?
+    private var yinAnalyzer: YINBlockAnalyzer?
+    private var yinFilter = PitchFrameFilter()
+    private var activeDetector: PitchDetectorKind = .ptrack
+#endif
     private let recentAudioQueue = DispatchQueue(label: "DeepTune.TunerConductor.RecentAudio")
     private var recentAudioBuffer: AudioRingBuffer?
     private var recentAudioSampleRate: Double = 44_100.0
@@ -96,9 +120,15 @@ class TunerConductor: TunerConductorType {
         // strong capture here would keep the conductor (and its audio engine)
         // alive forever and stop deinit from ever removing the taps.
         // AudioKit already delivers this on the main queue, so no hop is needed.
+#if DEBUG
+        tracker = SampleBlockTap(mic) { [weak self] samples, sampleRate in
+            self?.analyzeWithBothDetectors(samples, sampleRate: sampleRate)
+        }
+#else
         tracker = PitchTap(mic) { [weak self] pitch, amp in
             self?.update(pitch: pitch.first ?? 0.0, amp: amp.first ?? 0.0)
         }
+#endif
 
         observeAudioSessionDisruptions()
     }
@@ -214,6 +244,9 @@ class TunerConductor: TunerConductorType {
     
     func setTrackingTargetFrequency(_ frequency: Float?) {
         frameFilter.setTrackingTargetFrequency(frequency)
+#if DEBUG
+        yinFilter.setTrackingTargetFrequency(frequency)
+#endif
     }
 
     func recentAudioWindow(duration: TimeInterval) -> AudioSampleWindow? {
@@ -238,6 +271,32 @@ class TunerConductor: TunerConductorType {
     private func update(pitch: Float, amp: Float) {
         data = frameFilter.process(pitch: pitch, amp: amp, now: Date())
     }
+
+#if DEBUG
+    func setPitchDetector(_ detector: PitchDetectorKind) {
+        activeDetector = detector
+    }
+
+    private func analyzeWithBothDetectors(_ samples: UnsafeBufferPointer<Float>, sampleRate: Double) {
+        // PitchTap creates its tracker at AudioKit's format rate, so the ptrack
+        // arm does too; YIN uses the rate the buffer actually has.
+        if ptrackAnalyzer == nil {
+            ptrackAnalyzer = PtrackBlockAnalyzer(sampleRate: Settings.audioFormat.sampleRate)
+        }
+        if yinAnalyzer?.sampleRate != sampleRate {
+            yinAnalyzer = YINBlockAnalyzer(sampleRate: sampleRate)
+        }
+        guard let ptrackAnalyzer else { return }
+
+        let now = Date()
+        let ptrackReading = ptrackAnalyzer.analyze(samples)
+        let ptrackFrame = frameFilter.process(pitch: ptrackReading.pitch, amp: ptrackReading.amplitude, now: now)
+        let yinReading = yinAnalyzer?.analyze(samples) ?? PitchData()
+        let yinFrame = yinFilter.process(pitch: yinReading.pitch, amp: yinReading.amplitude, now: now)
+
+        data = activeDetector == .yin ? yinFrame : ptrackFrame
+    }
+#endif
 
     private func installRecentAudioTapIfNeeded() {
         let captureNode = tappableNodeC.avAudioNode

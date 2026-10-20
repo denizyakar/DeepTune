@@ -1,5 +1,4 @@
 import AVFoundation
-import CSoundpipeAudioKit
 import Foundation
 @testable import DeepTune
 
@@ -10,28 +9,17 @@ protocol BlockPitchDetector {
     mutating func analyze(_ block: inout [Float]) -> PitchData
 }
 
-/// PitchTap without the tap: the same Soundpipe ptrack tracker, created with
-/// the parameters PitchTap uses and fed the same 4096-sample blocks.
-final class PtrackDetector: BlockPitchDetector {
+/// ptrack through the analyzer debug builds run live, which mirrors PitchTap.
+struct PtrackDetector: BlockPitchDetector {
     let name = "ptrack"
-    private let tracker: PitchTrackerRef
+    private let analyzer: PtrackBlockAnalyzer
 
     init(sampleRate: Double) {
-        tracker = akPitchTrackerCreate(UInt32(sampleRate), 4096, 20)
+        analyzer = PtrackBlockAnalyzer(sampleRate: sampleRate)
     }
 
-    deinit {
-        akPitchTrackerDestroy(tracker)
-    }
-
-    func analyze(_ block: inout [Float]) -> PitchData {
-        block.withUnsafeMutableBufferPointer {
-            akPitchTrackerAnalyze(tracker, $0.baseAddress, UInt32($0.count))
-        }
-        var amplitude: Float = 0
-        var pitch: Float = 0
-        akPitchTrackerGetResults(tracker, &amplitude, &pitch)
-        return PitchData(pitch: pitch, amplitude: amplitude)
+    mutating func analyze(_ block: inout [Float]) -> PitchData {
+        block.withUnsafeBufferPointer { analyzer.analyze($0) }
     }
 }
 

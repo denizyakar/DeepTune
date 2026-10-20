@@ -274,6 +274,11 @@ final class TunerSession {
     }
 
 #if DEBUG
+    /// Chooses the detector the conductor publishes, for the blind A/B trial.
+    func setPitchDetector(_ detector: PitchDetectorKind) {
+        conductor.setPitchDetector(detector)
+    }
+
     // Debug-only entry point to feed deterministic synthetic frames.
     func debugInjectFrame(pitch: Float, amplitude: Float, timestamp: Date) {
         processAudioData(pitch: pitch, amplitude: amplitude, now: timestamp)

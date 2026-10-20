@@ -20,6 +20,9 @@ struct TunerView: View {
     @State private var showTuningPicker = false
     @State private var selectedTab: TunerTab = .auto
     @State private var isChordFinderSessionActive = false
+#if DEBUG
+    @State private var detectorTrial = DetectorTrial()
+#endif
 
     /// Nil restores the user's last selection; previews pass one to pin it.
     init(initialInstrument: Instrument? = nil) {
@@ -68,6 +71,21 @@ struct TunerView: View {
                 .tag(TunerTab.chord)
             }
         }
+#if DEBUG
+        // Over the header's title, the only spot both tuner screens leave free of
+        // controls; the headstock's buttons fill the bottom.
+        .overlay(alignment: .top) {
+            if selectedTab != .chord {
+                // Nudged right of centre to clear the instrument and tuning selectors.
+                DetectorTrialSwitch(trial: detectorTrial)
+                    .offset(x: 24)
+                    .padding(.top, 14)
+            }
+        }
+        .onChange(of: detectorTrial.detector, initial: true) { _, detector in
+            session.setPitchDetector(detector)
+        }
+#endif
         .tint(AppTheme.accent)
         .onAppear {
             // Onboarding asks for the microphone; a user who declined there gets
