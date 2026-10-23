@@ -1,9 +1,8 @@
-#if DEBUG
 import AudioKit
 import AVFoundation
 
 /// Hands each buffer from a node to a main-actor handler, the way PitchTap
-/// hands its buffers to ptrack: the same 4096-sample size, on the main queue.
+/// handed its buffers to ptrack: the same 4096-sample size, on the main queue.
 nonisolated final class SampleBlockTap: BaseTap {
     typealias Handler = @MainActor (_ samples: UnsafeBufferPointer<Float>, _ sampleRate: Double) -> Void
 
@@ -24,4 +23,3 @@ nonisolated final class SampleBlockTap: BaseTap {
         }
     }
 }
-#endif

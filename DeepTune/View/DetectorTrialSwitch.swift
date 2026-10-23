@@ -1,8 +1,12 @@
 #if DEBUG
 import SwiftUI
 
-/// Debug-only control for the blind detector trial. Strings are verbatim so
-/// they stay out of the string catalog.
+/// Debug-only control for a blind detector trial, kept for comparing YIN with
+/// ptrack again on a device. Nothing shows it. To run a trial, hold a
+/// `DetectorTrial` in TunerView's state, overlay this over the header title
+/// (`.overlay(alignment: .top)`, offset right of centre to clear the selectors)
+/// and pass `trial.detector` to `session.setPitchDetector` on change.
+/// Strings are verbatim so they stay out of the string catalog.
 struct DetectorTrialSwitch: View {
     @Bindable var trial: DetectorTrial
 

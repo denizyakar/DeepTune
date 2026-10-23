@@ -274,7 +274,7 @@ final class TunerSession {
     }
 
 #if DEBUG
-    /// Chooses the detector the conductor publishes, for the blind A/B trial.
+    /// Chooses the detector the conductor uses; the tuner defaults to YIN.
     func setPitchDetector(_ detector: PitchDetectorKind) {
         conductor.setPitchDetector(detector)
     }
