@@ -2,7 +2,6 @@ import Foundation
 import AVFoundation
 import OSLog
 import AudioKit
-import SoundpipeAudioKit
 
 protocol TunerConductorType: AnyObject {
     func pitchUpdates() -> AsyncStream<PitchData>
@@ -11,7 +10,23 @@ protocol TunerConductorType: AnyObject {
     func setTrackingTargetFrequency(_ frequency: Float?)
     func recentAudioWindow(duration: TimeInterval) -> AudioSampleWindow?
     func setRecentAudioCaptureEnabled(_ enabled: Bool)
+#if DEBUG
+    func setPitchDetector(_ detector: PitchDetectorKind)
+#endif
 }
+
+#if DEBUG
+/// Which detector the needle follows. The tuner uses YIN; debug builds can
+/// switch back to ptrack to compare (see DetectorTrialSwitch).
+enum PitchDetectorKind: String, Sendable {
+    case ptrack
+    case yin
+}
+
+extension TunerConductorType {
+    func setPitchDetector(_ detector: PitchDetectorKind) {}
+}
+#endif
 
 nonisolated private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DeepTune", category: "audio")
 
@@ -34,9 +49,14 @@ class TunerConductor: TunerConductorType {
     var tappableNodeC: Mixer
     var silencer: Mixer
     
-    var tracker: PitchTap!
+    var tracker: BaseTap!
 
     private var frameFilter = PitchFrameFilter()
+    private var yinAnalyzer: YINBlockAnalyzer?
+#if DEBUG
+    private var ptrackAnalyzer: PtrackBlockAnalyzer?
+    private var activeDetector: PitchDetectorKind = .yin
+#endif
     private let recentAudioQueue = DispatchQueue(label: "DeepTune.TunerConductor.RecentAudio")
     private var recentAudioBuffer: AudioRingBuffer?
     private var recentAudioSampleRate: Double = 44_100.0
@@ -92,12 +112,12 @@ class TunerConductor: TunerConductorType {
         silencer.volume = 0.0
         engine.output = silencer
         
-        // PitchTap retains this closure, and the tracker is stored on self, so a
+        // The tap retains this closure, and the tracker is stored on self, so a
         // strong capture here would keep the conductor (and its audio engine)
         // alive forever and stop deinit from ever removing the taps.
-        // AudioKit already delivers this on the main queue, so no hop is needed.
-        tracker = PitchTap(mic) { [weak self] pitch, amp in
-            self?.update(pitch: pitch.first ?? 0.0, amp: amp.first ?? 0.0)
+        // BaseTap already delivers this on the main queue, so no hop is needed.
+        tracker = SampleBlockTap(mic) { [weak self] samples, sampleRate in
+            self?.analyze(samples, sampleRate: sampleRate)
         }
 
         observeAudioSessionDisruptions()
@@ -235,9 +255,37 @@ class TunerConductor: TunerConductorType {
         removeRecentAudioTapIfNeeded()
     }
     
-    private func update(pitch: Float, amp: Float) {
-        data = frameFilter.process(pitch: pitch, amp: amp, now: Date())
+    private func analyze(_ samples: UnsafeBufferPointer<Float>, sampleRate: Double) {
+        let reading: PitchData
+#if DEBUG
+        reading = activeDetector == .ptrack ? ptrackReading(samples) : yinReading(samples, sampleRate: sampleRate)
+#else
+        reading = yinReading(samples, sampleRate: sampleRate)
+#endif
+        data = frameFilter.process(pitch: reading.pitch, amp: reading.amplitude, now: Date())
     }
+
+    private func yinReading(_ samples: UnsafeBufferPointer<Float>, sampleRate: Double) -> PitchData {
+        // A route change can bring a different rate; YIN's lags are in samples.
+        if yinAnalyzer?.sampleRate != sampleRate {
+            yinAnalyzer = YINBlockAnalyzer(sampleRate: sampleRate)
+        }
+        return yinAnalyzer?.analyze(samples) ?? PitchData()
+    }
+
+#if DEBUG
+    func setPitchDetector(_ detector: PitchDetectorKind) {
+        activeDetector = detector
+    }
+
+    private func ptrackReading(_ samples: UnsafeBufferPointer<Float>) -> PitchData {
+        // PitchTap created its tracker at AudioKit's format rate, so this does too.
+        if ptrackAnalyzer == nil {
+            ptrackAnalyzer = PtrackBlockAnalyzer(sampleRate: Settings.audioFormat.sampleRate)
+        }
+        return ptrackAnalyzer?.analyze(samples) ?? PitchData()
+    }
+#endif
 
     private func installRecentAudioTapIfNeeded() {
         let captureNode = tappableNodeC.avAudioNode

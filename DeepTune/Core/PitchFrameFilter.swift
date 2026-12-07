@@ -45,6 +45,13 @@ nonisolated struct PitchFrameFilter {
     private var acquireStableFrameCount = 0
     private var fineLockMissFrameCount = 0
 
+    /// The gate's thresholds were tuned on ptrack's level, which is not a plain
+    /// RMS. Fitted on recorded guitar, it is 2.53·rms^0.757 of the block it
+    /// describes (R² 0.95); a detector that reports no level of its own uses this.
+    static func ptrackScaleLevel(rms: Float) -> Float {
+        rms > 0 ? 2.53 * pow(rms, 0.757) : 0
+    }
+
     /// Auto passes the string it is tuning, so harmonics can be folded onto it;
     /// Manual passes nil and takes readings as they come.
     mutating func setTrackingTargetFrequency(_ frequency: Float?) {

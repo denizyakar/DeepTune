@@ -1,5 +1,4 @@
 import AVFoundation
-import CSoundpipeAudioKit
 import Foundation
 @testable import DeepTune
 
@@ -10,58 +9,33 @@ protocol BlockPitchDetector {
     mutating func analyze(_ block: inout [Float]) -> PitchData
 }
 
-/// PitchTap without the tap: the same Soundpipe ptrack tracker, created with
-/// the parameters PitchTap uses and fed the same 4096-sample blocks.
-final class PtrackDetector: BlockPitchDetector {
+/// ptrack through the analyzer debug builds run live, which mirrors PitchTap.
+struct PtrackDetector: BlockPitchDetector {
     let name = "ptrack"
-    private let tracker: PitchTrackerRef
+    private let analyzer: PtrackBlockAnalyzer
 
     init(sampleRate: Double) {
-        tracker = akPitchTrackerCreate(UInt32(sampleRate), 4096, 20)
-    }
-
-    deinit {
-        akPitchTrackerDestroy(tracker)
-    }
-
-    func analyze(_ block: inout [Float]) -> PitchData {
-        block.withUnsafeMutableBufferPointer {
-            akPitchTrackerAnalyze(tracker, $0.baseAddress, UInt32($0.count))
-        }
-        var amplitude: Float = 0
-        var pitch: Float = 0
-        akPitchTrackerGetResults(tracker, &amplitude, &pitch)
-        return PitchData(pitch: pitch, amplitude: amplitude)
-    }
-}
-
-/// YIN fed the same blocks. The signal gate's thresholds were tuned on
-/// ptrack's level, so YIN's level is put on that scale: on the recordings,
-/// ptrack's level is 2.53·rms^0.757 of the block (R² 0.95). The fit only
-/// holds against the block *before* the one ptrack was just given, because
-/// ptrack reports each reading one block late.
-struct YINBlockDetector: BlockPitchDetector {
-    let name = "yin"
-    private var detector: YINPitchDetector
-    private var history: [Float] = []
-
-    init(sampleRate: Double) {
-        detector = YINPitchDetector(configuration: .init(sampleRate: sampleRate))
-    }
-
-    static func ptrackScaleLevel(rms: Float) -> Float {
-        rms > 0 ? 2.53 * pow(rms, 0.757) : 0
+        analyzer = PtrackBlockAnalyzer(sampleRate: sampleRate)
     }
 
     mutating func analyze(_ block: inout [Float]) -> PitchData {
-        history.append(contentsOf: block)
-        let required = detector.requiredSampleCount
-        if history.count > required {
-            history.removeFirst(history.count - required)
-        }
-        let reading = history.withUnsafeBufferPointer { detector.detect($0) }
-        let rms = sqrt(block.reduce(0) { $0 + $1 * $1 } / Float(max(1, block.count)))
-        return PitchData(pitch: reading.frequency, amplitude: Self.ptrackScaleLevel(rms: rms))
+        block.withUnsafeBufferPointer { analyzer.analyze($0) }
+    }
+}
+
+/// YIN fed the same blocks, through the analyzer the app uses. ptrack reports
+/// each reading one block late, which is why its level fits the block before
+/// the one it was just given (see PitchFrameFilter.ptrackScaleLevel).
+struct YINBlockDetector: BlockPitchDetector {
+    let name = "yin"
+    private var analyzer: YINBlockAnalyzer
+
+    init(sampleRate: Double) {
+        analyzer = YINBlockAnalyzer(sampleRate: sampleRate)
+    }
+
+    mutating func analyze(_ block: inout [Float]) -> PitchData {
+        block.withUnsafeBufferPointer { analyzer.analyze($0) }
     }
 }
 
